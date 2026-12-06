@@ -2,7 +2,7 @@
 
 Prerequisites:
   1. Start the FastAPI backend from the project root:
-       python -m uvicorn backend.main:app --reload
+       py -m uvicorn backend.main:app --reload
   2. Start the React/Vite frontend in another terminal:
        cd frontend/ChessAI
        npm install
