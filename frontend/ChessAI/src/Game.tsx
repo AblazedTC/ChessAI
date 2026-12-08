@@ -5,14 +5,29 @@ import { customPieces } from "./customPieces";
 import { DEPTH, type GameSettings } from "./types";
 import "./Game.css";
 
-const API_BASE_URL = (import.meta.env.VITE_API_URL ?? "").replace(/\/+$/, "");
+// Stockfish 19 lite (WASM) runs in a Web Worker; files live in public/stockfish (GPL-3.0, see Copying.txt there).
+const ENGINE_URL = `${import.meta.env.BASE_URL}stockfish/stockfish-19-lite-single.js`;
 
-type EngineMove = {
-  move: string;
-  from_square: string;
-  to_square: string;
-  promotion: string | null;
-};
+let engine: Worker | null = null;
+let queue: Promise<unknown> = Promise.resolve();
+
+// One shared worker for the app; searches run one at a time so a stale "bestmove" can't reach a newer game.
+function bestMove(fen: string, depth: number): Promise<string> {
+  const run = () =>
+    new Promise<string>((resolve, reject) => {
+      engine ??= new Worker(ENGINE_URL);
+      engine.onmessage = (e: MessageEvent<string>) => {
+        const m = /^bestmove (\S+)/.exec(e.data);
+        if (m) resolve(m[1]);
+      };
+      engine.onerror = () => reject(new Error("Engine failed to load."));
+      engine.postMessage(`position fen ${fen}`);
+      engine.postMessage(`go depth ${depth}`);
+    });
+  const result = queue.then(run, run);
+  queue = result.catch(() => {});
+  return result;
+}
 
 function getStatus(game: Chess, thinking: boolean, settings: GameSettings): string {
   const humanChar = settings.color === "white" ? "w" : "b";
@@ -49,21 +64,8 @@ export default function Game({ settings, onExit }: Props) {
     setThinking(true);
     setError(null);
     try {
-      const response = await fetch(`${API_BASE_URL}/api/move`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ fen: game.fen(), depth }),
-      });
-      if (!response.ok) {
-        const body = await response.json().catch(() => null);
-        throw new Error(body?.detail ?? `Server error ${response.status}`);
-      }
-      const data: EngineMove = await response.json();
-      game.move({
-        from: data.from_square,
-        to: data.to_square,
-        promotion: data.promotion ?? undefined,
-      });
+      const move = await bestMove(game.fen(), depth);
+      game.move({ from: move.slice(0, 2), to: move.slice(2, 4), promotion: move[4] });
       setFen(game.fen());
     } catch (err) {
       setError(err instanceof Error ? err.message : "The AI move failed.");
